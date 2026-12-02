@@ -1,0 +1,14 @@
+# =============================================================================
+# Override "không-lab": tắt fault injection và mọi endpoint /control (profile mặc định, không phải `lab`).
+#   docker compose -f docker-compose.yml -f docker-compose.nolab.yml up -d --build
+# Kết quả: /api/v1/control/** không tồn tại (404); header x-test-scenario/x-process-ms/x-fail-times bị bỏ qua.
+# Đây là cấu hình gần với môi trường thật nhất của repo này; các test cần control API (run-all...) KHÔNG chạy được ở chế độ này.
+# Kiểm chứng: scripts\test-nolab.ps1
+# =============================================================================
+services:
+  producer-service:
+    environment:
+      SPRING_PROFILES_ACTIVE: default
+  consumer-service:
+    environment:
+      SPRING_PROFILES_ACTIVE: default

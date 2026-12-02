@@ -1,0 +1,57 @@
+# =============================================================================
+# producer-service — cấu hình chung (mọi profile)
+# Không hardcode credential: mọi secret lấy từ biến môi trường (.env, không commit).
+# =============================================================================
+server:
+  port: ${PRODUCER_PORT:8081}
+  shutdown: graceful            # chờ request đang xử lý hoàn tất khi tắt
+
+spring:
+  application:
+    name: producer-service
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  rabbitmq:
+    addresses: ${RABBITMQ_ADDRESSES:}   # cluster: danh sách node, thử lần lượt (failover phía client)
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    virtual-host: ${RABBITMQ_VHOST:lab}
+    username: ${RABBITMQ_PRODUCER_USER}       # bắt buộc, không có default
+    password: ${RABBITMQ_PRODUCER_PASSWORD}   # bắt buộc, không có default
+    connection-timeout: 5s
+    requested-heartbeat: 30s
+    publisher-confirm-type: correlated   # ack/nack từng message theo CorrelationData
+    publisher-returns: true              # nhận basic.return khi unroutable
+    template:
+      mandatory: true                    # không có queue khớp → broker trả lại thay vì âm thầm bỏ
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true           # /actuator/health/liveness, /readiness cho Docker healthcheck
+      show-details: never
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+  api-docs:
+    path: /v3/api-docs
+
+lab:
+  publish:
+    confirm-wait-ms: ${PRODUCER_CONFIRM_WAIT_MS:5000}          # waitConfirm=true: chờ tối đa
+    confirm-timeout-seconds: ${PRODUCER_CONFIRM_TIMEOUT_S:10}  # async: quá hạn → TIMEOUT
+    batch-wait-ms: 60000
+    max-concurrent-batches: ${PRODUCER_MAX_CONCURRENT_BATCHES:2}   # quá giới hạn → HTTP 429
+  # API key (opt-in): đặt LAB_API_KEY để mọi /api/** (trừ /api/v1/control/**) yêu cầu header X-Api-Key
+  api-key: ${LAB_API_KEY:}
+  # Token bảo vệ endpoint thử nghiệm ở profile 'lab' (ADR-11). Không có default.
+  control-token: ${LAB_CONTROL_TOKEN:}

@@ -1,0 +1,4 @@
+# Script shell chạy trong container Linux: bắt buộc LF, tránh lỗi "\r: command not found" khi clone trên Windows
+*.sh text eol=lf
+*.conf text eol=lf
+enabled_plugins text eol=lf

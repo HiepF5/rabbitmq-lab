@@ -1,0 +1,27 @@
+# =============================================================================
+# Kong OSS (DB-less) làm API gateway: client xác thực với Kong (X-Gateway-Key); Kong gắn X-Api-Key nội bộ khi gọi service.
+#   Thêm vào .env: LAB_API_KEY (key nội bộ) và GATEWAY_CLIENT_KEY (key của client) — mỗi giá trị: openssl rand -hex 32
+#   docker compose -f docker-compose.yml -f docker-compose.apikey.yml -f docker-compose.kong.yml up -d --build
+# Gateway lắng nghe 127.0.0.1:8000. /api/v1/control/** KHÔNG qua gateway. Kiểm chứng: scripts\test-gateway.ps1
+# Giới hạn lab: cổng 8081/8082 vẫn publish ra localhost (Compose 2.21 chưa có !reset); truy cập trực tiếp vẫn bị chặn bởi X-Api-Key.
+# =============================================================================
+services:
+  kong:
+    image: kong:3.8
+    restart: unless-stopped
+    networks: [lab-net]
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /tmp/kong.yml
+      KONG_PROXY_LISTEN: 0.0.0.0:8000
+      KONG_ADMIN_LISTEN: "off"            # không mở Admin API
+      GATEWAY_CLIENT_KEY: ${GATEWAY_CLIENT_KEY:?set GATEWAY_CLIENT_KEY in .env}
+      LAB_API_KEY: ${LAB_API_KEY:?set LAB_API_KEY in .env}
+    volumes:
+      - ./docker/kong/kong.tmpl.yml:/tmpl/kong.tmpl.yml:ro
+    entrypoint: ["sh", "-c", "sed -e \"s/__GATEWAY_CLIENT_KEY__/$$GATEWAY_CLIENT_KEY/g\" -e \"s/__LAB_API_KEY__/$$LAB_API_KEY/g\" /tmpl/kong.tmpl.yml > /tmp/kong.yml && exec /docker-entrypoint.sh kong docker-start"]
+    depends_on:
+      producer-service: { condition: service_healthy }
+      consumer-service: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:8000:8000"

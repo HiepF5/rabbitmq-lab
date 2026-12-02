@@ -1,0 +1,19 @@
+# Build
+target/
+*.class
+# IDE
+.idea/
+*.iml
+.vscode/
+# Secrets — KHÔNG commit
+.env
+*.env
+!.env.example
+# Docker volumes cục bộ
+docker/data/
+# OS
+.DS_Store
+Thumbs.db
+
+# Chứng chỉ TLS của lab (sinh bằng scripts/gen-certs.ps1) — KHÔNG commit
+docker/certs/

@@ -1,0 +1,13 @@
+# =============================================================================
+# Override bật xác thực X-Api-Key cho /api/** của producer và consumer (opt-in).
+#   Thêm LAB_API_KEY vào .env (openssl rand -hex 32), rồi:
+#   docker compose -f docker-compose.yml -f docker-compose.apikey.yml up -d --build
+# /api/v1/control/** vẫn dùng X-Lab-Token; actuator và Swagger không bị ảnh hưởng. Kiểm chứng: scripts\test-apikey.ps1
+# =============================================================================
+services:
+  producer-service:
+    environment:
+      LAB_API_KEY: ${LAB_API_KEY:?set LAB_API_KEY in .env}
+  consumer-service:
+    environment:
+      LAB_API_KEY: ${LAB_API_KEY:?set LAB_API_KEY in .env}

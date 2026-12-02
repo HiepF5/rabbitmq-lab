@@ -1,0 +1,11 @@
+# Profile 'lab' — bật endpoint thử nghiệm/tạo lỗi. KHÔNG dùng profile này ngoài môi trường lab.
+lab:
+  scenarios-enabled: true
+management:
+  endpoint:
+    health:
+      show-details: always      # lab: hiển thị chi tiết rabbit/db/redis health để debug
+logging:
+  level:
+    com.fss.lab: DEBUG
+    org.springframework.amqp: INFO

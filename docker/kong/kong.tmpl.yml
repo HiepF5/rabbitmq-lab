@@ -1,0 +1,35 @@
+# Kong OSS (DB-less) làm cổng xác thực trước producer/consumer. Placeholder __X__ được thay bằng biến môi trường lúc khởi động.
+# Nguyên tắc: gateway xác thực client (key-auth); service chỉ tin gateway qua X-Api-Key nội bộ (LAB_API_KEY).
+# /api/v1/control/** KHÔNG được expose qua gateway.
+_format_version: "3.0"
+consumers:
+  - username: lab-client
+    keyauth_credentials:
+      - key: __GATEWAY_CLIENT_KEY__
+services:
+  - name: producer
+    url: http://producer-service:8081
+    routes:
+      - name: producer-api
+        paths: ["/api/v1/publish"]
+        strip_path: false
+    plugins:
+      - name: key-auth
+        config: { key_names: ["X-Gateway-Key"], hide_credentials: true }
+      - name: request-transformer
+        config:
+          remove: { headers: ["X-Api-Key", "X-Lab-Token"] }   # xóa mọi header giả mạo do client gửi
+          add: { headers: ["X-Api-Key:__LAB_API_KEY__"] }     # key nội bộ gateway → service
+  - name: consumer
+    url: http://consumer-service:8082
+    routes:
+      - name: consumer-api
+        paths: ["/api/v1/received", "/api/v1/idempotency"]
+        strip_path: false
+    plugins:
+      - name: key-auth
+        config: { key_names: ["X-Gateway-Key"], hide_credentials: true }
+      - name: request-transformer
+        config:
+          remove: { headers: ["X-Api-Key", "X-Lab-Token"] }
+          add: { headers: ["X-Api-Key:__LAB_API_KEY__"] }

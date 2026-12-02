@@ -1,0 +1,40 @@
+# =============================================================================
+# Override bật AMQP over mTLS cho bản single-node (CHỈ LAB: CA tự ký).
+#   powershell -File scripts\gen-certs.ps1
+#   docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --build
+# Plaintext 5672 bị tắt. Broker YÊU CẦU chứng chỉ client (verify_peer + fail_if_no_peer_cert); producer/consumer mỗi bên
+# một chứng chỉ riêng, đồng thời kiểm tra chứng chỉ + hostname của server. Vẫn dùng username/password của RabbitMQ.
+# Management UI vẫn HTTP. Chưa áp dụng cho cluster.
+# =============================================================================
+services:
+  rabbitmq:
+    volumes:
+      - ./docker/rabbitmq/rabbitmq-tls.conf:/etc/rabbitmq/conf.d/90-lab.conf:ro
+      # Chỉ mount đúng 3 file cần thiết — KHÔNG mount cả thư mục (có ca.key)
+      - ./docker/certs/ca.pem:/certs/ca.pem:ro
+      - ./docker/certs/server.pem:/certs/server.pem:ro
+      - ./docker/certs/server.key:/certs/server.key:ro
+  producer-service:
+    environment:
+      RABBITMQ_PORT: 5671
+      SPRING_RABBITMQ_SSL_ENABLED: "true"
+      SPRING_RABBITMQ_SSL_BUNDLE: lab
+      SPRING_SSL_BUNDLE_PEM_LAB_TRUSTSTORE_CERTIFICATE: file:/certs/ca.pem
+      SPRING_SSL_BUNDLE_PEM_LAB_KEYSTORE_CERTIFICATE: file:/certs/client.pem
+      SPRING_SSL_BUNDLE_PEM_LAB_KEYSTORE_PRIVATE_KEY: file:/certs/client.key
+    volumes:
+      - ./docker/certs/ca.pem:/certs/ca.pem:ro
+      - ./docker/certs/client-producer.pem:/certs/client.pem:ro
+      - ./docker/certs/client-producer.key:/certs/client.key:ro
+  consumer-service:
+    environment:
+      RABBITMQ_PORT: 5671
+      SPRING_RABBITMQ_SSL_ENABLED: "true"
+      SPRING_RABBITMQ_SSL_BUNDLE: lab
+      SPRING_SSL_BUNDLE_PEM_LAB_TRUSTSTORE_CERTIFICATE: file:/certs/ca.pem
+      SPRING_SSL_BUNDLE_PEM_LAB_KEYSTORE_CERTIFICATE: file:/certs/client.pem
+      SPRING_SSL_BUNDLE_PEM_LAB_KEYSTORE_PRIVATE_KEY: file:/certs/client.key
+    volumes:
+      - ./docker/certs/ca.pem:/certs/ca.pem:ro
+      - ./docker/certs/client-consumer.pem:/certs/client.pem:ro
+      - ./docker/certs/client-consumer.key:/certs/client.key:ro

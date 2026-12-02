@@ -1,0 +1,184 @@
+# =============================================================================
+# RabbitMQ Lab — CLUSTER 3 node (Phase 10)
+#   docker compose down                               # dừng bản single-node trước (trùng cổng)
+#   docker compose -f docker-compose.cluster.yml up -d --build
+# Volume/project tách riêng với bản single-node (name: rabbitmq-lab-cluster).
+# Cần thêm biến trong .env: RABBITMQ_ERLANG_COOKIE (openssl rand -hex 16)
+# =============================================================================
+name: rabbitmq-lab-cluster
+
+x-rabbit: &rabbit
+  image: rabbitmq:4.2-management
+  restart: unless-stopped
+  networks: [lab-net]
+  environment: &rabbit-env
+    RABBITMQ_DEFAULT_USER: ${RABBITMQ_ADMIN_USER:?set RABBITMQ_ADMIN_USER in .env}
+    RABBITMQ_DEFAULT_PASS: ${RABBITMQ_ADMIN_PASSWORD:?set RABBITMQ_ADMIN_PASSWORD in .env}
+    RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE:?set RABBITMQ_ERLANG_COOKIE in .env}
+  healthcheck:
+    test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+    interval: 10s
+    timeout: 10s
+    retries: 12
+    start_period: 30s
+  deploy:
+    resources:
+      limits: { cpus: "1.0", memory: 768m }
+
+x-app-defaults: &app-defaults
+  restart: on-failure:5
+  networks: [lab-net]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+
+  rabbit1:
+    <<: *rabbit
+    hostname: rabbit1
+    volumes:
+      - ./docker/rabbitmq/rabbitmq-cluster.conf:/etc/rabbitmq/conf.d/90-lab.conf:ro
+      - ./docker/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - rabbit1-data:/var/lib/rabbitmq
+    ports:
+      - "127.0.0.1:${RABBITMQ_AMQP_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_MGMT_PORT:-15672}:15672"
+
+  rabbit2:
+    <<: *rabbit
+    hostname: rabbit2
+    volumes:
+      - ./docker/rabbitmq/rabbitmq-cluster.conf:/etc/rabbitmq/conf.d/90-lab.conf:ro
+      - ./docker/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - rabbit2-data:/var/lib/rabbitmq
+    ports:
+      - "127.0.0.1:5673:5672"
+      - "127.0.0.1:15673:15672"
+
+  rabbit3:
+    <<: *rabbit
+    hostname: rabbit3
+    volumes:
+      - ./docker/rabbitmq/rabbitmq-cluster.conf:/etc/rabbitmq/conf.d/90-lab.conf:ro
+      - ./docker/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - rabbit3-data:/var/lib/rabbitmq
+    ports:
+      - "127.0.0.1:5674:5672"
+      - "127.0.0.1:15674:15672"
+
+  haproxy:
+    image: haproxy:3.0-alpine
+    restart: unless-stopped
+    networks: [lab-net]
+    volumes:
+      - ./docker/haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    depends_on:
+      rabbit1: { condition: service_healthy }
+      rabbit2: { condition: service_healthy }
+      rabbit3: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:5670:5672"   # AMQP qua load balancer (cho client bên ngoài)
+
+  rabbitmq-init:
+    image: curlimages/curl:8.11.1
+    networks: [lab-net]
+    restart: "no"
+    depends_on:
+      rabbit1: { condition: service_healthy }
+      rabbit2: { condition: service_healthy }
+      rabbit3: { condition: service_healthy }
+    environment:
+      RABBITMQ_MGMT_HOST: rabbit1
+      RABBITMQ_VHOST: ${RABBITMQ_VHOST:-lab}
+      RABBITMQ_ADMIN_USER: ${RABBITMQ_ADMIN_USER:?}
+      RABBITMQ_ADMIN_PASSWORD: ${RABBITMQ_ADMIN_PASSWORD:?}
+      RABBITMQ_PRODUCER_USER: ${RABBITMQ_PRODUCER_USER:?}
+      RABBITMQ_PRODUCER_PASSWORD: ${RABBITMQ_PRODUCER_PASSWORD:?}
+      RABBITMQ_CONSUMER_USER: ${RABBITMQ_CONSUMER_USER:?}
+      RABBITMQ_CONSUMER_PASSWORD: ${RABBITMQ_CONSUMER_PASSWORD:?}
+    volumes:
+      - ./docker/rabbitmq/init-lab.sh:/init-lab.sh:ro
+    entrypoint: ["sh", "/init-lab.sh"]
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    networks: [lab-net]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-lab_consumer}
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?}
+      CONSUMER_DB_USER: ${CONSUMER_DB_USER:?}
+      CONSUMER_DB_PASSWORD: ${CONSUMER_DB_PASSWORD:?}
+    volumes:
+      - ./docker/postgres/01-init-consumer-db.sh:/docker-entrypoint-initdb.d/01-init-consumer-db.sh:ro
+      - postgres-data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  producer-service:
+    <<: *app-defaults
+    build: { context: ., dockerfile: producer-service/Dockerfile }
+    image: rabbitmq-lab/producer-service:local
+    depends_on:
+      rabbitmq-init: { condition: service_completed_successfully }
+      haproxy: { condition: service_started }
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-lab}
+      # Qua HAProxy (TCP). Muốn client-side failover thay thế: rabbit1:5672,rabbit2:5672,rabbit3:5672
+      RABBITMQ_ADDRESSES: haproxy:5672   # qua load balancer; node chết được HAProxy loại
+      RABBITMQ_VHOST: ${RABBITMQ_VHOST:-lab}
+      RABBITMQ_PRODUCER_USER: ${RABBITMQ_PRODUCER_USER:?}
+      RABBITMQ_PRODUCER_PASSWORD: ${RABBITMQ_PRODUCER_PASSWORD:?}
+      LAB_CONTROL_TOKEN: ${LAB_CONTROL_TOKEN:?}
+    ports:
+      - "127.0.0.1:${PRODUCER_PORT:-8081}:8081"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8081/actuator/health/liveness"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+
+  consumer-service:
+    <<: *app-defaults
+    build: { context: ., dockerfile: consumer-service/Dockerfile }
+    image: rabbitmq-lab/consumer-service:local
+    depends_on:
+      rabbitmq-init: { condition: service_completed_successfully }
+      haproxy: { condition: service_started }
+      postgres: { condition: service_healthy }
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-lab}
+      RABBITMQ_ADDRESSES: haproxy:5672   # qua load balancer; node chết được HAProxy loại
+      RABBITMQ_VHOST: ${RABBITMQ_VHOST:-lab}
+      RABBITMQ_CONSUMER_USER: ${RABBITMQ_CONSUMER_USER:?}
+      RABBITMQ_CONSUMER_PASSWORD: ${RABBITMQ_CONSUMER_PASSWORD:?}
+      CONSUMER_DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-lab_consumer}
+      CONSUMER_DB_USER: ${CONSUMER_DB_USER:?}
+      CONSUMER_DB_PASSWORD: ${CONSUMER_DB_PASSWORD:?}
+      LAB_CONTROL_TOKEN: ${LAB_CONTROL_TOKEN:?}
+    ports:
+      - "127.0.0.1:${CONSUMER_PORT:-8082}:8082"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8082/actuator/health/liveness"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+
+networks:
+  lab-net:
+    name: rabbitmq-lab-cluster-net
+
+volumes:
+  rabbit1-data:
+  rabbit2-data:
+  rabbit3-data:
+  postgres-data:
