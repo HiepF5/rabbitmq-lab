@@ -17,14 +17,16 @@
 | Lỗi DB làm message kẹt unacked | bắt lỗi DB ở mọi nhánh → retry/backoff | TC-IDEM-05 |
 | Không có load balancer | HAProxy (TCP) trước cluster | TC-LB-01 |
 | Network partition giữa các node; mất đa số quorum | đã test | TC-PARTITION-01, TC-FAIL-05 |
-| Không có CI | `.github/workflows/rabbitmq-lab-ci.yml` chạy `mvn verify` (**chưa chạy trên GitHub**, chỉ chạy tương đương cục bộ) | `mvn verify` |
+| Không có CI | `.github/workflows/ci.yml` chạy `mvn verify` (**chưa chạy trên GitHub**, chỉ chạy tương đương cục bộ) | `mvn verify` |
 
 ## Còn tồn tại (chấp nhận cho lab / có chủ đích)
 
+> **Ngoại lệ Zero Trust của lab (quan trọng):** tổ chức yêu cầu mọi sản phẩm theo Zero Trust. Chế độ **lab mặc định** cố ý KHÔNG xác thực API publish/GET và bật endpoint tạo lỗi — chỉ để thực hành trên máy cá nhân, bind localhost. **Không được** chạy cấu hình này ở môi trường dùng chung/thật, và **không** dùng repo này làm khuôn mẫu cho dịch vụ FLEX/ePayGW nếu chưa bật xác thực. Ngoài máy cá nhân, bắt buộc dùng `docker-compose.nolab.yml` (profile không-lab + `LAB_API_KEY` bắt buộc, TC-NOLAB-01..04) và đặt xác thực người dùng thật ở API gateway.
+
 | Giới hạn | Ghi chú |
 |---|---|
-| **TLS/mTLS chỉ cho AMQP single-node** | CA tự ký, mTLS (TC-TLS-01..05). Chưa có: TLS cho cluster, TLS cho Management UI, TLS giữa các node. Key client để quyền 644 (service chạy non-root đọc qua bind mount) — production dùng secret manager |
-| API publish/GET: mặc định không xác thực | **Quyết định: Kong xác thực, service chỉ tin gateway** (ADR-28). Đã có `docker-compose.apikey.yml` (TC-AUTH) và `docker-compose.kong.yml` (TC-GW). Còn: nối Kong với IdP/OAuth2 thật của FSS; cổng 8081/8082 vẫn publish ra localhost ở lab |
+| Management UI trình duyệt cảnh báo chứng chỉ | CA tự ký của lab; import `docker/certs/ca.pem` vào trình duyệt nếu muốn hết cảnh báo. Production dùng CA nội bộ FSS |
+| API publish/GET: mặc định không xác thực | **Quyết định: không cần Kong/IdP** (lab dùng trên máy cá nhân/mạng nội bộ). Chỉ bind localhost; muốn bảo vệ thì bật API key opt-in (`docker-compose.apikey.yml`, TC-AUTH). Kong (`docker-compose.kong.yml`, TC-GW) còn như ví dụ tuỳ chọn |
 | Replay DLQ chỉ tới 4 queue nghiệp vụ, 1 lần/yêu cầu, ≤ 200 message | thiết kế an toàn, sau review lần 2 |
 | Retry chỉ cho `lab.order.queue` | thiết kế: retry cần listener MANUAL ack; các queue khác dùng AUTO ack + DLX/delivery-limit. Mở rộng = thêm retry queue + listener MANUAL cho từng queue |
 | Producer không tự retry khi NACK/TIMEOUT | client gửi lại cùng `messageId` |
@@ -37,4 +39,4 @@
 
 ## Chưa kiểm chứng (kế hoạch xử lý: `ROADMAP.md`)
 
-TLS cho cluster/management/mTLS; CI trên GitHub Actions; hành vi khi nâng phiên bản RabbitMQ/Spring AMQP (một số chỗ dùng `DirectFieldAccessor` để đọc cấu hình container).
+TLS giữa các node (inter_node_tls); CI trên GitHub Actions; hành vi khi nâng phiên bản RabbitMQ/Spring AMQP (một số chỗ dùng `DirectFieldAccessor` để đọc cấu hình container).

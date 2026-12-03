@@ -6,7 +6,10 @@
 # =============================================================================
 set -eu
 
-API="http://${RABBITMQ_MGMT_HOST:-rabbitmq}:15672/api"
+# Management API: HTTP (mặc định) hoặc HTTPS khi RABBITMQ_MGMT_SCHEME=https (kèm CA tại /certs/ca.pem)
+SCHEME="${RABBITMQ_MGMT_SCHEME:-http}"
+if [ "$SCHEME" = "https" ]; then PORT=15671; CURL_TLS="--cacert /certs/ca.pem"; else PORT=15672; CURL_TLS=""; fi
+API="${SCHEME}://${RABBITMQ_MGMT_HOST:-rabbitmq}:${PORT}/api"
 AUTH="${RABBITMQ_ADMIN_USER}:${RABBITMQ_ADMIN_PASSWORD}"
 VHOST="${RABBITMQ_VHOST}"
 
@@ -26,9 +29,9 @@ done
 
 call() { # method path [json]
   if [ $# -eq 3 ]; then
-    curl -fsS -u "$AUTH" -X "$1" -H "content-type: application/json" "$API$2" -d "$3" >/dev/null
+    curl -fsS $CURL_TLS -u "$AUTH" -X "$1" -H "content-type: application/json" "$API$2" -d "$3" >/dev/null
   else
-    curl -fsS -u "$AUTH" -X "$1" "$API$2" >/dev/null
+    curl -fsS $CURL_TLS -u "$AUTH" -X "$1" "$API$2" >/dev/null
   fi
 }
 

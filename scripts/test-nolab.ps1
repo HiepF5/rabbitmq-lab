@@ -1,6 +1,6 @@
 ﻿# Chế độ không-lab (docker-compose.nolab.yml): control API biến mất, header điều khiển bị bỏ qua.
 . "$PSScriptRoot\lab-lib.ps1"
-function Code([string]$Method, [string]$Url, $Headers = @{}) { try { [int](Invoke-WebRequest -Method $Method -Uri $Url -Headers $Headers -UseBasicParsing).StatusCode } catch { if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { -1 } } }
+function Code([string]$Method, [string]$Url, $Headers = @{}, $Body = $null) { try { $p = @{ Method = $Method; Uri = $Url; Headers = $Headers; UseBasicParsing = $true }; if ($Body) { $p.Body = $Body; $p.ContentType = 'application/json' }; [int](Invoke-WebRequest @p).StatusCode } catch { if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { -1 } } }
 
 $ctl = @{ 'X-Lab-Token' = $Env.LAB_CONTROL_TOKEN }
 $codes = @(
@@ -19,4 +19,11 @@ Assert-That 'TC-NOLAB-02 header x-test-scenario bị bỏ qua: POISON không và
 # Header điều khiển bị producer loại bỏ (không tới được consumer)
 $hdr = $it[0].headers
 Assert-That 'TC-NOLAB-03 producer loại header điều khiển: không còn trong message tới consumer' (-not ($hdr.PSObject.Properties.Name -contains 'x-test-scenario') -and -not ($hdr.PSObject.Properties.Name -contains 'x-process-ms')) "headers=$($hdr.PSObject.Properties.Name -join ',')"
+
+# Zero Trust: ở chế độ không-lab, API publish/GET BẮT BUỘC có X-Api-Key (không có ⇒ 401), có key đúng ⇒ chạy
+$pubUrl = "$Producer/api/v1/publish/direct"; $b = '{"routingKey":"order","type":"NOAUTH","payload":{"k":"v"}}'
+$noKey = Code Post $pubUrl @{} $b
+$noKeyGet = Code Get "$Consumer/api/v1/received"
+$withKey = Code Post $pubUrl @{ 'X-Api-Key' = $Env.LAB_API_KEY } $b
+Assert-That 'TC-NOLAB-04 chế độ không-lab bắt buộc API key: không key ⇒ 401 (publish và GET), có key ⇒ 202' ($noKey -eq 401 -and $noKeyGet -eq 401 -and $withKey -eq 202) "publish không key=$noKey GET không key=$noKeyGet publish có key=$withKey"
 Show-Summary

@@ -15,7 +15,7 @@ FROM eclipse-temurin:21-jre
 # Chạy bằng user không phải root (Zero Trust / least privilege)
 # curl phục vụ healthcheck của docker compose
 RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/* \
-    && groupadd --system app && useradd --system --gid app --home /app app
+    && groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --home /app app
 WORKDIR /app
 COPY --from=build /workspace/producer-service/target/producer-service.jar app.jar
 USER app

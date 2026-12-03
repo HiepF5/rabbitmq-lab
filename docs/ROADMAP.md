@@ -19,10 +19,11 @@
 | Cluster 3 node, failover, HAProxy, partition node, mất đa số | phase 10 |
 | Throughput | phase 11 |
 | Bảo mật mức lab; TLS cho AMQP (single-node) | `test-security`, `test-tls` |
-| Chế độ không-lab: control API 404, header điều khiển bị bỏ qua (R-05) | `test-nolab` (TC-NOLAB-01..03) |
+| Chế độ không-lab: control API 404, header điều khiển bị bỏ qua (R-05) | `test-nolab` (TC-NOLAB-01..04) |
 | Giới hạn tải producer: ≤ 2 batch đồng thời (429), tổng batch ≤ 16 MB (R-12) | TC-SEC-09 |
 | Replay DLQ an toàn: whitelist queue, không fan-out, không mất khi unroutable, 1 replay/lần | TC-DLQ-05..08 |
-| Kong API gateway: xác thực ở gateway, service chỉ tin gateway, control không expose | `test-gateway` (TC-GW-01..06) |
+| mTLS AMQP + Management HTTPS + mã hóa giữa các node cho single-node và cluster (R-06); khóa client quyền 600 thuộc uid 10001, không còn 644 (R-07) | `test-tls` (TC-TLS-01..06), `test-cluster-tls` (TC-CTLS-01..08) |
+| (Tuỳ chọn, không bắt buộc) Kong API gateway: xác thực ở gateway, service chỉ tin gateway, control không expose | `test-gateway` (TC-GW-01..06) |
 | Xác thực API **opt-in** (`X-Api-Key`) + mTLS cho AMQP single-node | `test-apikey` (TC-AUTH-01..06), `test-tls` (TC-TLS-01..05) |
 | R-08: nguyên nhân cờ `redelivered` sai **tái hiện được** (mất message transient khi broker restart) → cô lập TC-PERSIST-01, khôi phục tiêu chí chặt | 2 lượt `run-all` liên tiếp: mọi phase pass, riêng TC-PERSIST-01 fail do lỗi script mới (đã sửa; chạy lại phase 5 pass 6/6); phép đo `redelivered=true` sau mỗi lượt và sau phase 5 |
 | R-09: "thiếu 1 message" là race trong code batch → đã sửa; tập message giữ lại của reject-publish không cố định (hành vi broker) | 25+40 lần đo; TC-MAXLEN-02 |
@@ -38,15 +39,12 @@
 |---|---|---|---|---|
 | R-01 | **Review code bởi người** (toàn bộ `producer-service`, `consumer-service`, compose, script) | Mọi thứ hiện là bản nháp AI; mới có review của 1 agent | M | Biên bản review + các finding đã đóng; `mvn verify` xanh |
 | R-02 | **Chạy `/security-review` chính thức** và xử lý finding | Chưa có rà soát bảo mật chính thức | S–M | Báo cáo + các mục severity cao đã sửa, kèm testcase mới trong `test-security.ps1` |
-| R-03 | **Nối Kong với IdP/OAuth2 thật của FSS** (thay key-auth thử nghiệm) — gateway + service-trust đã có cho lab (TC-GW-01..06) | key-auth là credential tĩnh, không định danh người dùng | M | Token OAuth2 hợp lệ ⇒ 2xx; thiếu/hết hạn ⇒ 401; định danh người dùng có trong log; testcase `TC-GW-1x` |
 | R-04 | **Chạy CI trên GitHub** và sửa nếu fail | Workflow có nhưng chưa từng chạy trên GitHub | S | Một lần chạy xanh của `rabbitmq-lab-ci` trên PR/push |
 
 ### P1 — nên làm
 
 | # | Việc | Vì sao | Effort | Tiêu chí hoàn thành |
 |---|---|---|---|---|
-| R-06 | **TLS cho cluster, Management UI và giữa các node** — đã có mTLS cho AMQP single-node (TC-TLS-01..05) | Cluster/management còn plaintext | M | `test-tls` mở rộng cho cluster (HAProxy + node) và HTTPS management; kết nối không TLS bị từ chối |
-| R-07 | **Quản lý secret/chứng chỉ đúng cách** (không `chmod 644` key; secret manager hoặc Docker secrets) | Key TLS lab để quyền rộng | S–M | Key không world-readable mà broker vẫn khởi động; tài liệu quy trình xoay vòng |
 | R-11 | **Retry tổng quát hơn cho queue ngoài order** (nếu có nhu cầu): listener MANUAL + bộ retry queue theo từng queue | Retry hiện chỉ cho order | M | Parametrize retry theo queue; testcase tương đương TC-RETRY-01/02 cho 1 queue khác |
 
 ### P2 — tuỳ chọn
@@ -66,7 +64,7 @@
 
 | Câu hỏi | Quyết định | Hệ quả |
 |---|---|---|
-| Cơ chế xác thực cho API | **Kong xác thực**, service chỉ tin gateway (X-Api-Key nội bộ) + mTLS service↔broker | Đã hiện thực cho lab (`docker-compose.kong.yml`, TC-GW-01..06). Còn: nối Kong với IdP/OAuth2 thật của FSS (ngoài lab) |
+| Cơ chế xác thực cho API | **Key tĩnh, không có IdP** (chủ dự án, 02/12/2026): dùng API key opt-in (`docker-compose.apikey.yml`) hoặc Kong `key-auth` (`docker-compose.kong.yml`) — cả hai đã kiểm chứng; không nối OAuth2/IdP | R-03 bị loại. Key tĩnh không định danh từng người dùng — chấp nhận cho lab dùng trên máy cá nhân/mạng nội bộ |
 | Lab dùng ngoài máy cá nhân? | Chưa xác nhận ⇒ giữ nguyên coi là **chỉ máy cá nhân/mạng nội bộ** | Nếu thay đổi: R-03 (IdP thật) trở thành bắt buộc; dùng `docker-compose.nolab.yml` + Kong |
 | Metrics/dashboard | **Không làm** (lab để học) | R-10 bị loại khỏi kế hoạch |
 | CA nội bộ | **CA tự ký cho lab**; đổi sang CA nội bộ FSS khi có | R-06/R-07: chỉ còn TLS cho cluster/management và quản lý secret |
@@ -77,9 +75,9 @@
 
 1. R-04 (CI xanh) → R-01 + R-02 (review) — rẻ, giảm rủi ro nhất.
 2. ~~R-05~~ đã xong (chế độ không-lab). Việc còn lại: dùng override `docker-compose.nolab.yml` làm mặc định cho môi trường ngoài lab.
-3. R-03 (nối IdP thật) — cơ chế đã chốt (Kong) ở §2; cần thông tin IdP của FSS.
+3. ~~R-03~~ đã loại (không cần Kong/IdP).
 4. ~~R-08, R-09~~ đã xong. Còn mở: nguyên nhân gốc trong broker của R-08 (chưa xác nhận; cần đối chiếu mã nguồn/issue RabbitMQ) — tuỳ chọn.
-5. R-06/R-07 (TLS cho cluster/management, quản lý secret).
+5. (Đã xong R-06/R-07.) Việc còn lại chỉ là CI trên GitHub và review bởi người.
 6. P2 theo nhu cầu.
 
 ## 4. Quy tắc cập nhật tài liệu này

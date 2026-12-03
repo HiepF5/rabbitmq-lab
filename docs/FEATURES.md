@@ -28,7 +28,7 @@ Kiến trúc phân tầng `api → application → messaging / persistence`. C�
 | PostgreSQL user riêng | không superuser, chỉ sở hữu schema `lab` | ✅ TC-INFRA-06 |
 | Dữ liệu bền qua restart | volume cho RabbitMQ/PostgreSQL | ✅ TC-INFRA-07 |
 | Cluster 3 node | `docker-compose.cluster.yml`, `classic_config`, `pause_minority`; HAProxy (TCP) phía trước, hoặc client-side failover qua `RABBITMQ_ADDRESSES` | ✅ TC-CLUSTER-01/02, TC-LB-01 |
-| mTLS cho AMQP (single-node) | `docker-compose.tls.yml`, CA tự ký (`scripts/gen-certs.ps1`), tắt plaintext, broker **bắt buộc** chứng chỉ client, app kiểm tra chứng chỉ + hostname server | ✅ TC-TLS-01..05 |
+| mTLS cho AMQP + Management HTTPS | `docker-compose.tls.yml` (single-node) và `docker-compose.cluster.tls.yml` (cluster, HAProxy chuyển tiếp TCP); broker bắt buộc chứng chỉ client; HTTP bị tắt | ✅ TC-TLS-01..06, TC-CTLS-01..08 |
 | Xác thực API opt-in | `LAB_API_KEY` + `docker-compose.apikey.yml`: `/api/**` (trừ `/control`) cần `X-Api-Key` | ✅ TC-AUTH-01..06 |
 | API gateway Kong | Kong OSS DB-less: xác thực ở gateway (`X-Gateway-Key`), service chỉ tin gateway (`X-Api-Key` nội bộ), `/control` không expose | ✅ TC-GW-01..06 |
 | Cổng bind localhost | mọi cổng publish ra host chỉ `127.0.0.1` | ✅ TC-SEC-06 |
@@ -168,7 +168,8 @@ Control API (cần `X-Lab-Token`): xem danh sách / `stop` / `start` / `tuning?p
 | `scripts/test-security.ps1` | biện pháp bảo vệ (TC-SEC-01..09) |
 | `scripts/test-nolab.ps1` | chế độ không-lab (`docker-compose.nolab.yml`) |
 | `scripts/test-phase12.ps1` | DLX, replay DLQ, dọn idempotency |
-| `scripts/test-tls.ps1` + `gen-certs.ps1` | TLS/mTLS cho AMQP |
+| `scripts/test-tls.ps1` + `gen-certs.ps1` | mTLS + Management HTTPS (single-node) |
+| `scripts/test-cluster-tls.ps1` | mTLS cho cluster (`docker-compose.cluster.tls.yml`) |
 | `scripts/test-apikey.ps1` | xác thực `X-Api-Key` (opt-in) |
 | `scripts/test-gateway.ps1` | Kong gateway (`docker-compose.kong.yml`) |
 | `scripts/test-network-partition.ps1` | partition consumer↔broker |
@@ -176,4 +177,4 @@ Control API (cần `X-Lab-Token`): xem danh sách / `stop` / `start` / `tuning?p
 
 ## 10. Chưa có / ngoài phạm vi
 
-TLS cho cluster, Management UI và giữa các node · xác thực danh tính người dùng thật cho API (hiện chỉ có API key opt-in) · retry cho queue ngoài order · replay DLQ tự động theo lịch · metrics/dashboard (Prometheus/Grafana đã bỏ khỏi spec v2) · Testcontainers · CI chạy trên GitHub (workflow có, chưa chạy). Chi tiết và lý do: `KNOWN_LIMITATIONS.md`; kế hoạch xử lý: `ROADMAP.md`.
+· xác thực danh tính người dùng thật cho API (hiện chỉ có API key opt-in) · retry cho queue ngoài order · replay DLQ tự động theo lịch · metrics/dashboard (Prometheus/Grafana đã bỏ khỏi spec v2) · Testcontainers · CI chạy trên GitHub (workflow có, chưa chạy). Chi tiết và lý do: `KNOWN_LIMITATIONS.md`; kế hoạch xử lý: `ROADMAP.md`.

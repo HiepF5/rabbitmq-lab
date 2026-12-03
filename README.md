@@ -4,6 +4,8 @@ Lab thực hành RabbitMQ với 2 service Spring Boot (Java 21, Boot 3.5) **đ�
 
 > **Trạng thái:** 12 phase đã có code và testcase tự động (kết quả trong `docs/TEST_CASES.md`). Chưa có: TLS cho cluster/Management UI, xác thực cho API publish/GET, CI chạy trên GitHub. Đây là môi trường **lab**, không phải production.
 
+> **Cảnh báo Zero Trust:** chế độ lab mặc định cố ý KHÔNG xác thực API và bật endpoint tạo lỗi, chỉ dành cho thực hành trên máy cá nhân. Ngoài máy cá nhân phải dùng `docker-compose.nolab.yml` (bắt buộc `LAB_API_KEY`). Không dùng cấu hình mặc định làm khuôn mẫu cho dịch vụ thật.
+
 ## Yêu cầu
 
 - Docker Desktop (Compose v2), ≥ 4 GB RAM cho Docker (cluster 3 node cần ≥ 6 GB)
@@ -107,7 +109,7 @@ powershell -File scriptsgen-certs.ps1       # CA tự ký + chứng chỉ server
 docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --build
 powershell -File scripts	est-tls.ps1        # TC-TLS-01..05
 ```
-Chỉ AMQP (5671): plaintext 5672 bị tắt, broker **bắt buộc** chứng chỉ client (producer/consumer mỗi bên một cert). Management UI vẫn HTTP. Cluster chưa hỗ trợ TLS.
+Chỉ AMQP (5671) và Management (HTTPS 15671): plaintext 5672 và HTTP 15672 bị tắt, broker **bắt buộc** chứng chỉ client (producer/consumer mỗi bên một cert). Cluster: xem mục "TLS cho cluster".
 
 ## Xác thực API (tuỳ chọn)
 
@@ -122,12 +124,21 @@ Mọi `/api/**` (trừ `/api/v1/control/**`) cần header `X-Api-Key`. Mặc đ�
 
 RabbitMQ không cho đổi tham số (`x-dead-letter-exchange`, TTL…) của queue đã tồn tại. Sau khi sửa `TopologyConfig`, hãy xóa queue cũ hoặc `docker compose down -v`, nếu không consumer sẽ báo `PRECONDITION_FAILED` và listener dừng (xem `docs/TROUBLESHOOTING.md`).
 
-## API gateway Kong (tuỳ chọn)
+## API gateway Kong (tuỳ chọn, KHÔNG bắt buộc)
 
-Xác thực người dùng đặt ở **Kong**; service chỉ tin gateway (quyết định ADR-28).
+Chỉ là ví dụ tuỳ chọn: xác thực đặt ở Kong, service chỉ tin gateway. Dự án **không yêu cầu** Kong (ADR-28 đã cập nhật).
 ```powershell
 # .env: thêm LAB_API_KEY và GATEWAY_CLIENT_KEY (openssl rand -hex 32)
 docker compose -f docker-compose.yml -f docker-compose.apikey.yml -f docker-compose.kong.yml up -d --build
 powershell -File scripts\test-gateway.ps1     # TC-GW-01..06
 ```
 Gọi API qua `http://localhost:8000` với header `X-Gateway-Key`; `/api/v1/control/**` không đi qua gateway.
+
+## TLS cho cluster (tuỳ chọn)
+
+```powershell
+powershell -File scripts\gen-certs.ps1
+docker compose -f docker-compose.cluster.yml -f docker-compose.cluster.tls.yml up -d --build
+powershell -File scripts\test-cluster-tls.ps1     # TC-CTLS-01..08
+```
+AMQPS/mTLS trên cả 3 node, HAProxy chuyển tiếp TCP (không giải mã), Management chỉ HTTPS (15671; node 2, 3 ở 15681, 15691). Giao tiếp giữa các node cũng được mã hóa (inter-node TLS). Ở chế độ TLS, Management UI nằm tại `https://localhost:15671` (chứng chỉ do CA của lab ký, trình duyệt sẽ cảnh báo).

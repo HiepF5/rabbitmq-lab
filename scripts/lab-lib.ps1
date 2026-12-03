@@ -62,3 +62,40 @@ function Wait-Stack([int]$Sec = 180) {
     if (-not $ok) { Write-Host '[WARN] producer/consumer chưa sẵn sàng sau khi chờ' -ForegroundColor Yellow }
 }
 Wait-Stack
+
+# --- Management API qua HTTPS (khi dùng docker-compose.tls.yml / cluster.tls): xác thực chứng chỉ server bằng CA của lab ---
+if (-not ('LabTls' -as [type])) {
+    Add-Type -TypeDefinition @"
+using System;
+using System.Net.Security;
+using System.Security.Cryptography.X509Certificates;
+public static class LabTls {
+    public static X509Certificate2 Ca;
+    public static bool Validate(object sender, X509Certificate cert, X509Chain chain, SslPolicyErrors errors) {
+        if (errors == SslPolicyErrors.None) return true;
+        if (Ca == null) return false;
+        // Chỉ chấp nhận lỗi 'chuỗi không tin cậy' (CA tự ký); sai hostname hoặc không có chứng chỉ thì từ chối.
+        if ((errors & ~SslPolicyErrors.RemoteCertificateChainErrors) != 0) return false;
+        var c = new X509Chain();
+        c.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        c.ChainPolicy.VerificationFlags = X509VerificationFlags.AllowUnknownCertificateAuthority;
+        c.ChainPolicy.ExtraStore.Add(Ca);
+        // Build() trả false khi chữ ký/hạn dùng/mục đích không hợp lệ (vd chứng chỉ giả tự xưng Issuer = CA lab nhưng sai chữ ký).
+        // Với AllowUnknownCertificateAuthority, lỗi "gốc không tin cậy" được bỏ qua nhưng mọi lỗi khác vẫn làm Build trả false.
+        if (!c.Build(new X509Certificate2(cert))) return false;
+        if (c.ChainElements.Count < 2) return false;   // phải có ít nhất leaf + CA
+        var root = c.ChainElements[c.ChainElements.Count - 1].Certificate;
+        return root.Thumbprint == Ca.Thumbprint;       // chuỗi (đã xác minh chữ ký) phải kết thúc đúng tại CA của lab
+    }
+    public static RemoteCertificateValidationCallback Callback { get { return Validate; } }
+}
+"@
+}
+function Use-MgmtTls([int]$Port = 0) {
+    # ServicePointManager callback chỉ áp dụng cho Windows PowerShell 5.1 (PowerShell 7 dùng HttpClient và bỏ qua nó)
+    if ($PSVersionTable.PSEdition -eq 'Core') { throw 'Use-MgmtTls cần Windows PowerShell 5.1 (không hỗ trợ PowerShell 7). Chạy script bằng powershell.exe.' }
+    if ($Port -le 0) { $Port = if ($script:Env.RABBITMQ_MGMT_TLS_PORT) { [int]$script:Env.RABBITMQ_MGMT_TLS_PORT } else { 15671 } }
+    [LabTls]::Ca = New-Object Security.Cryptography.X509Certificates.X509Certificate2 (Join-Path $script:Root 'docker\certs\ca.pem')
+    [Net.ServicePointManager]::ServerCertificateValidationCallback = [LabTls]::Callback
+    $script:Mgmt = "https://localhost:$Port/api"
+}

@@ -1,0 +1,28 @@
+# CI: build + unit test (không cần Docker/RabbitMQ). Testcase tích hợp chạy tay: xem README.md.
+# Chưa được chạy trên GitHub (xem docs/ROADMAP.md R-04).
+# TODO: ghim action theo commit SHA (hiện ghim theo tag; chưa xác minh được SHA khi làm offline).
+name: ci
+on:
+  push:
+    branches: [main, master]     # chỉ nhánh chính; nhánh khác chạy qua pull_request (tránh build đôi)
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Build + unit test
+        run: mvn -B verify

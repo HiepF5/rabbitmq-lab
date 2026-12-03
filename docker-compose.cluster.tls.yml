@@ -1,0 +1,66 @@
+# =============================================================================
+# Override bật mTLS cho cluster 3 node (AMQPS 5671 + Management HTTPS 15671); HAProxy chuyển tiếp TCP (không giải mã TLS).
+#   powershell -File scripts\gen-certs.ps1
+#   docker compose -f docker-compose.cluster.yml -f docker-compose.cluster.tls.yml up -d --build
+# Plaintext 5672 và Management HTTP bị tắt. App kết nối haproxy:5671 bằng chứng chỉ client riêng.
+# Giao tiếp giữa các node (Erlang distribution) cũng được mã hóa bằng TLS (inter_node_tls.config). Kiểm chứng: scripts\test-cluster-tls.ps1
+# =============================================================================
+x-node-tls: &node-tls
+  environment:
+    # Mã hóa giao tiếp giữa các node (Erlang distribution) và cả rabbitmqctl
+    RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "-proto_dist inet_tls -ssl_dist_optfile /etc/rabbitmq/inter_node_tls.config"
+    RABBITMQ_CTL_ERL_ARGS: "-proto_dist inet_tls -ssl_dist_optfile /etc/rabbitmq/inter_node_tls.config"
+  volumes:
+    - ./docker/rabbitmq/inter_node_tls.config:/etc/rabbitmq/inter_node_tls.config:ro
+    - ./docker/rabbitmq/rabbitmq-cluster-tls.conf:/etc/rabbitmq/conf.d/90-lab.conf:ro
+    - ./docker/certs/ca.pem:/certs/ca.pem:ro
+    - ./docker/certs/server.pem:/certs/server.pem:ro
+    - ./docker/certs/server.key:/certs/server.key:ro
+
+services:
+  rabbit1:
+    <<: *node-tls
+    ports: !override
+      - "127.0.0.1:15671:15671"
+  rabbit2:
+    <<: *node-tls
+    ports: !override
+      - "127.0.0.1:15681:15671"
+  rabbit3:
+    <<: *node-tls
+    ports: !override
+      - "127.0.0.1:15691:15671"
+  haproxy:
+    ports: !override
+      - "127.0.0.1:5671:5671"   # AMQPS cho client bên ngoài (mTLS đầu-cuối tới node)
+    volumes:
+      - ./docker/haproxy/haproxy-tls.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+  rabbitmq-init:
+    environment:
+      RABBITMQ_MGMT_SCHEME: https
+    volumes:
+      - ./docker/certs/ca.pem:/certs/ca.pem:ro
+  producer-service:
+    environment:
+      RABBITMQ_ADDRESSES: haproxy:5671
+      SPRING_RABBITMQ_SSL_ENABLED: "true"
+      SPRING_RABBITMQ_SSL_BUNDLE: lab
+      SPRING_SSL_BUNDLE_PEM_LAB_TRUSTSTORE_CERTIFICATE: file:/certs/ca.pem
+      SPRING_SSL_BUNDLE_PEM_LAB_KEYSTORE_CERTIFICATE: file:/certs/client.pem
+      SPRING_SSL_BUNDLE_PEM_LAB_KEYSTORE_PRIVATE_KEY: file:/certs/client.key
+    volumes:
+      - ./docker/certs/ca.pem:/certs/ca.pem:ro
+      - ./docker/certs/client-producer.pem:/certs/client.pem:ro
+      - ./docker/certs/client-producer.key:/certs/client.key:ro
+  consumer-service:
+    environment:
+      RABBITMQ_ADDRESSES: haproxy:5671
+      SPRING_RABBITMQ_SSL_ENABLED: "true"
+      SPRING_RABBITMQ_SSL_BUNDLE: lab
+      SPRING_SSL_BUNDLE_PEM_LAB_TRUSTSTORE_CERTIFICATE: file:/certs/ca.pem
+      SPRING_SSL_BUNDLE_PEM_LAB_KEYSTORE_CERTIFICATE: file:/certs/client.pem
+      SPRING_SSL_BUNDLE_PEM_LAB_KEYSTORE_PRIVATE_KEY: file:/certs/client.key
+    volumes:
+      - ./docker/certs/ca.pem:/certs/ca.pem:ro
+      - ./docker/certs/client-consumer.pem:/certs/client.pem:ro
+      - ./docker/certs/client-consumer.key:/certs/client.key:ro

@@ -4,16 +4,23 @@
 #   docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --build
 # Plaintext 5672 bị tắt. Broker YÊU CẦU chứng chỉ client (verify_peer + fail_if_no_peer_cert); producer/consumer mỗi bên
 # một chứng chỉ riêng, đồng thời kiểm tra chứng chỉ + hostname của server. Vẫn dùng username/password của RabbitMQ.
-# Management UI vẫn HTTP. Chưa áp dụng cho cluster.
+# Management UI chỉ HTTPS (15671). Cluster: xem docker-compose.cluster.tls.yml.
 # =============================================================================
 services:
   rabbitmq:
+    ports:
+      - "127.0.0.1:15671:15671"   # Management UI qua HTTPS (HTTP bị tắt)
     volumes:
       - ./docker/rabbitmq/rabbitmq-tls.conf:/etc/rabbitmq/conf.d/90-lab.conf:ro
       # Chỉ mount đúng 3 file cần thiết — KHÔNG mount cả thư mục (có ca.key)
       - ./docker/certs/ca.pem:/certs/ca.pem:ro
       - ./docker/certs/server.pem:/certs/server.pem:ro
       - ./docker/certs/server.key:/certs/server.key:ro
+  rabbitmq-init:
+    environment:
+      RABBITMQ_MGMT_SCHEME: https
+    volumes:
+      - ./docker/certs/ca.pem:/certs/ca.pem:ro
   producer-service:
     environment:
       RABBITMQ_PORT: 5671

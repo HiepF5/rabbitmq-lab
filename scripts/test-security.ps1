@@ -48,4 +48,16 @@ $res = @($jobs | Wait-Job -Timeout 150 | Receive-Job); $jobs | Remove-Job -Force
 Assert-That 'TC-SEC-09 giới hạn batch đồng thời: 5 batch cùng lúc ⇒ có request bị 429, các request còn lại 200' (@($res | Where-Object { $_ -eq 429 }).Count -ge 1 -and @($res | Where-Object { $_ -eq 200 }).Count -ge 1) "mã=$($res -join ',')"
 
 # Header scenario bị bỏ qua nếu không ở profile lab: kiểm bằng unit test (ScenarioDirectiveTest, MessagePublisherHeaderTest)
+
+# Lỗi do CLIENT phải là 4xx, không được là 500: sai Content-Type, JSON hỏng, route/phương thức không tồn tại
+function Raw([string]$Method, [string]$Url, [string]$CType, [string]$Body) {
+    try { $p = @{ Method = $Method; Uri = $Url; UseBasicParsing = $true }; if ($CType) { $p.ContentType = $CType }; if ($Body) { $p.Body = $Body }; [int](Invoke-WebRequest @p).StatusCode }
+    catch { if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { -1 } }
+}
+$pubUrl = "$Producer/api/v1/publish/direct"
+$badType = Raw Post $pubUrl 'application/x-www-form-urlencoded' 'a=b'
+$badJson = Raw Post $pubUrl 'application/json' '{khong-phai-json'
+$noRoute = Raw Get "$Producer/api/v1/khong-ton-tai" '' ''
+$badMethod = Raw Delete $pubUrl '' ''
+Assert-That 'TC-SEC-10 lỗi do client là 4xx (không phải 500): sai Content-Type 415, JSON hỏng 400, route lạ 404, sai phương thức 405' ($badType -eq 415 -and $badJson -eq 400 -and $noRoute -eq 404 -and $badMethod -eq 405) "Content-Type=$badType JSON hỏng=$badJson route lạ=$noRoute phương thức=$badMethod"
 Show-Summary

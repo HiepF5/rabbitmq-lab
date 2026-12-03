@@ -1,14 +1,17 @@
 # =============================================================================
-# Override "không-lab": tắt fault injection và mọi endpoint /control (profile mặc định, không phải `lab`).
+# Chế độ KHÔNG-lab (gần với môi trường thật nhất của repo này) — dùng khi lab chạy ngoài máy cá nhân.
+#   Thêm LAB_API_KEY vào .env (openssl rand -hex 32), rồi:
 #   docker compose -f docker-compose.yml -f docker-compose.nolab.yml up -d --build
-# Kết quả: /api/v1/control/** không tồn tại (404); header x-test-scenario/x-process-ms/x-fail-times bị bỏ qua.
-# Đây là cấu hình gần với môi trường thật nhất của repo này; các test cần control API (run-all...) KHÔNG chạy được ở chế độ này.
-# Kiểm chứng: scripts\test-nolab.ps1
+# Khác chế độ lab: profile mặc định (KHÔNG phải `lab`) ⇒ /api/v1/control/** không tồn tại (404), header điều khiển bị bỏ qua;
+# và API publish/GET BẮT BUỘC có X-Api-Key (thiếu LAB_API_KEY ⇒ compose từ chối khởi động — fail-closed, Zero Trust).
+# Các test cần control API (run-all...) KHÔNG chạy được ở chế độ này. Kiểm chứng: scripts\test-nolab.ps1
 # =============================================================================
 services:
   producer-service:
     environment:
       SPRING_PROFILES_ACTIVE: default
+      LAB_API_KEY: ${LAB_API_KEY:?chế độ không-lab bắt buộc LAB_API_KEY trong .env}
   consumer-service:
     environment:
       SPRING_PROFILES_ACTIVE: default
+      LAB_API_KEY: ${LAB_API_KEY:?chế độ không-lab bắt buộc LAB_API_KEY trong .env}

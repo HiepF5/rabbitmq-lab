@@ -15,8 +15,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 /**
  * Xử lý exception tập trung cho toàn bộ REST API.
  *
- * <p>Phase 1 chỉ có handler validate và fallback. Các exception nghiệp vụ publish
- * (BrokerUnavailable, PublishTimeout, Unroutable...) được bổ sung ở Phase 3/6.</p>
+ * <p>Quy tắc: lỗi do CLIENT (validate, sai định dạng, route/phương thức lạ, thiếu header) trả 4xx; lỗi broker không khả dụng trả 503;
+ * chỉ lỗi không lường trước mới trả 500 (log đầy đủ phía server, client chỉ nhận thông điệp chung).</p>
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -41,7 +41,10 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class)
     public ResponseEntity<ApiError> handleStatus(org.springframework.web.server.ResponseStatusException ex) {
-        HttpStatus status = HttpStatus.valueOf(ex.getStatusCode().value());
+        HttpStatus status = HttpStatus.resolve(ex.getStatusCode().value());
+        if (status == null) {
+            status = HttpStatus.INTERNAL_SERVER_ERROR;   // mã không chuẩn
+        }
         return build(status, status.name(), ex.getReason() == null ? status.getReasonPhrase() : ex.getReason(), List.of());
     }
 
@@ -55,6 +58,20 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(org.springframework.web.HttpRequestMethodNotSupportedException.class)
     public ResponseEntity<ApiError> handleMethod(org.springframework.web.HttpRequestMethodNotSupportedException ex) {
         return build(HttpStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "Phương thức không được hỗ trợ", List.of());
+    }
+
+    /** Lỗi do CLIENT (sai Content-Type, JSON hỏng, tham số sai kiểu/thiếu) phải là 4xx, không được là 500. */
+    @ExceptionHandler(org.springframework.web.HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ApiError> handleMediaType(org.springframework.web.HttpMediaTypeNotSupportedException ex) {
+        return build(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE", "Content-Type không được hỗ trợ (cần application/json)", List.of());
+    }
+
+    @ExceptionHandler({org.springframework.http.converter.HttpMessageNotReadableException.class,
+            org.springframework.web.bind.MissingServletRequestParameterException.class,
+            org.springframework.web.bind.MissingRequestHeaderException.class,
+            org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class})
+    public ResponseEntity<ApiError> handleBadRequest(Exception ex) {
+        return build(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "Request không hợp lệ (body/tham số sai định dạng)", List.of());
     }
 
     @ExceptionHandler(Exception.class)

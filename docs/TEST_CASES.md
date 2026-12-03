@@ -21,8 +21,9 @@
 | Recovery/Crash | TC-RECOV-01..07 | 8 | test-phase8 | PASS |
 | TTL/Priority/MaxLen/Queue props/Quorum | TC-TTL-01..03, TC-PRIO-01, TC-MAXLEN-01/02, TC-DUR-01, TC-AUTODEL-01, TC-EXCL-01, TC-QUORUM-01 | 9 | test-phase9 | PASS |
 | Cluster/Failover | TC-CLUSTER-01/02, TC-FAIL-01..05, TC-LB-01, TC-PARTITION-01 | 10 | test-phase10 | PASS |
-| Bảo mật | TC-SEC-01..09 | – | test-security | PASS |
-| TLS + mTLS (single-node) | TC-TLS-01..05 | – | test-tls | PASS |
+| Bảo mật | TC-SEC-01..10 | – | test-security | PASS |
+| TLS + mTLS + Management HTTPS (single-node) | TC-TLS-01..07 | – | test-tls | PASS |
+| TLS cho cluster (mTLS + HAProxy passthrough + Management HTTPS) | TC-CTLS-01..08 | – | test-cluster-tls | PASS |
 | Xác thực API (opt-in) | TC-AUTH-01..06 | – | test-apikey | PASS |
 | API gateway Kong | TC-GW-01..06 | – | test-gateway | PASS |
 | DLX/replay/dọn | TC-DLQ-03..08, TC-IDEM-06 | 12 | test-phase12 | PASS |
@@ -353,3 +354,62 @@ Kong OSS DB-less (`127.0.0.1:8000`): client xác thực bằng `X-Gateway-Key`; 
 | TC-GW-06 | publish `waitConfirm=true` qua gateway | `CONFIRMED`, consumer xử lý đúng 1 lần |
 
 Giới hạn: cổng 8081/8082 vẫn publish ra `localhost` (truy cập trực tiếp vẫn cần key nội bộ).
+
+## TLS Management UI và cluster
+
+**Single-node (`test-tls`, bổ sung):** Management chỉ HTTPS (`15671`), HTTP `15672` bị tắt.
+
+| ID | Các bước | Kỳ vọng |
+|---|---|---|
+| TC-TLS-06 | `nc` tới 15672/15671; gọi API với/không tin CA lab (tiến trình riêng) | 15672 đóng, 15671 mở; xác thực được bằng CA lab; không tin CA ⇒ bị từ chối |
+
+**Cluster (`test-cluster-tls`, `docker-compose.cluster.yml` + `docker-compose.cluster.tls.yml`):** 3 node AMQPS/mTLS, HAProxy chuyển tiếp TCP (không giải mã), Management HTTPS trên từng node.
+
+| ID | Các bước | Kỳ vọng |
+|---|---|---|
+| TC-CTLS-01 | `rabbitmqctl list_connections user ssl` | producer và consumer đều `ssl=true` |
+| TC-CTLS-02 | `nc` từ trong mạng Docker | 5672 đóng ở mọi node và HAProxy; 5671 mở |
+| TC-CTLS-03 | `openssl s_client` tới `haproxy:5671` có/không chứng chỉ client | không cert bị từ chối; có cert được nhận; hostname `haproxy` hợp lệ |
+| TC-CTLS-04 | `nc` tới 15672/15671 trên 3 node | HTTP đóng, HTTPS mở |
+| TC-CTLS-05 | publish (confirm) + consume + idempotency | hoạt động qua cluster mTLS |
+| TC-CTLS-06 | dừng 1 node, publish, bật lại | vẫn `CONFIRMED` và nhận được; node rejoin |
+| TC-CTLS-07 | `rabbitmqctl eval "init:get_argument(proto_dist)."` trên 3 node; `cluster_status` | `inet_tls` trên cả 3 node; cluster đủ 3 node |
+| TC-CTLS-08 | `openssl s_client` TLS 1.2 tới cổng distribution `rabbit1:25672` | bị từ chối bằng TLS alert (yêu cầu chứng chỉ client), không phải lỗi "wrong version" như khi plaintext |
+
+Giao tiếp giữa các node (Erlang distribution) **được mã hóa** bằng `inter_node_tls.config` (cả hai phía xác thực chứng chỉ). epmd (cổng 4369) chỉ làm danh bạ, không mang dữ liệu RabbitMQ.
+
+## Lịch sử xác minh (02/12/2026, lượt chạy liền cuối trên code hiện tại)
+
+Một chuỗi duy nhất, tuần tự, từ trạng thái Docker sạch (mỗi chế độ dựng lại stack):
+
+| Chế độ / bộ test | Kết quả |
+|---|---|
+| Mặc định: `run-all` (phase 3, 4, 5, 6, 7, 8, 9, 11, 12) | 11, 11, 6, 6, 5, 8, 10, 6, 7 pass; 0 fail |
+| Mặc định: `test-security` | 9/9 |
+| Mặc định: `test-network-partition` | pass |
+| Không-lab: `test-nolab` | 3/3 |
+| API key: `test-apikey` | 6/6 |
+| TLS single-node: `test-tls` | 6/6 |
+| Cluster 3 node: `test-phase10` | 9/9 |
+
+Đã pass hợp lệ trước đó trên cùng code, không chạy lại trong lượt này: Kong `test-gateway` (6/6), cluster mTLS `test-cluster-tls` (8/8). Unit test: `mvn verify` 26/26.
+
+Lưu ý quy trình: một lượt chạy trước đó bị loại vì hai chuỗi chạy chồng nhau trên cùng stack (kết quả lẫn lộn, fail giả). Luôn chạy **một** script tại một thời điểm.
+
+## Bổ sung sau code review (03/12/2026)
+
+| ID | Các bước | Kỳ vọng |
+|---|---|---|
+| TC-TLS-07 (`test-tls`) | gọi trực tiếp `LabTls.Validate` với chứng chỉ do CA lab ký và với chứng chỉ **giả** tự xưng Issuer = "RabbitMQ Lab CA" nhưng khác khóa/sai chữ ký | chấp nhận chứng chỉ thật, **từ chối** chứng chỉ giả |
+| TC-NOLAB-04 (`test-nolab`) | ở chế độ không-lab: publish và GET không có `X-Api-Key` / có key | 401 / 202 (không-lab bắt buộc API key) |
+| TC-CTLS-01 (cập nhật) | `list_connections` | producer **và** consumer (user lấy từ `.env`) đều có kết nối `ssl=true`, không có kết nối plaintext |
+
+Thay đổi cùng đợt: `gen-certs` kiểm tra owner của khóa và hạ về 644 kèm cảnh báo nếu bind mount không giữ owner; `Use-MgmtTls` báo rõ khi chạy bằng PowerShell 7 (chỉ hỗ trợ Windows PowerShell 5.1); phép thử "không tin CA" chỉ báo `REJECTED` khi lỗi là lỗi chứng chỉ; `docker-compose.cluster.tls.yml` dọn ánh xạ cổng thừa và publish `5671` của HAProxy.
+
+| ID | Các bước | Kỳ vọng |
+|---|---|---|
+| TC-SEC-10 (`test-security`) | gửi sai Content-Type, JSON hỏng, route lạ, sai phương thức tới producer | **4xx, không phải 500**: 415 / 400 / 404 / 405 |
+
+**Lỗi thật phát hiện trong đợt review/kiểm chứng này (đã sửa):** (1) `LabTls.Validate` bỏ qua kết quả `Build()` nên chấp nhận chứng chỉ giả có issuer trùng CA lab — đã chứng minh bằng so sánh logic cũ (`True`) và mới (`False`); (2) lỗi do client (sai Content-Type…) bị trả 500 thay vì 4xx ở cả hai service; (3) khóa TLS có thể không đọc được khi bind mount không giữ owner — `gen-certs` nay kiểm tra và cảnh báo.
+
+Kết quả sau sửa (03/12/2026): `test-tls` 7/7, `test-nolab` 4/4, `test-security` 10/10, `test-cluster-tls` 8/8 (cổng chỉ còn 5671 và 15671), phase 3 (11), 4 (11), 5 (6), 12 (7) pass. Các phase 6–9, 11 và cluster thường **chưa chạy lại** sau thay đổi này (thay đổi chỉ thêm handler lỗi 4xx và script test).
